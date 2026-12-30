@@ -1,0 +1,4 @@
+# Store every file byte for byte. The .bat files need Windows line endings.
+* -text
+*.COM binary
+*.ASM linguist-language=Assembly

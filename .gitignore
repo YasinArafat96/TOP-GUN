@@ -1,0 +1,11 @@
+# Assembler: everyone downloads their own copy (see README)
+*.exe
+*.EXE
+
+# Temporary files made by BUILD.bat
+_build.asm
+_build.err
+TOPGUN.NEW
+
+# Personal best score, created by the game
+TOPGUN.HI
