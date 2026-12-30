@@ -238,7 +238,7 @@ Search for these names in `TOPGUN.ASM`:
 University group project, Group 2, Section 7.
 
 - Md. Yasin Arafat
-- Abdullah Al Jubair
+- MD. Abdullah Al Jubair
 
 ## Credits
 
