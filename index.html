@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TOP GUN: Alien Invasion</title>
+<meta name="description" content="A 2D space shooter written completely in 8086 assembly language. Play it in your browser.">
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #05050d; color: #d9dcec; overflow: hidden;
+    font: 15px/1.45 "Courier New", ui-monospace, monospace; }
+  #app { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #05050d; }
+  /* the game is 320x200 but old monitors showed it as 4:3 */
+  #screen { display: none; width: min(100vw, 133.333vh); height: min(100vh, 75vw); image-rendering: pixelated; }
+  .on #screen { display: block; }
+  #start { width: min(100%, 640px); max-height: 100%; overflow: auto; padding: 12px 20px; text-align: center; }
+  .on #start { display: none; }
+  #start img { width: 100%; max-width: 480px; max-height: 42vh; object-fit: contain; image-rendering: pixelated; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  #play { margin: 8px 0 12px; padding: 10px 44px; font-size: 22px; font-weight: bold; color: #140a00;
+    background: #ffbe00; border: 0; }
+  #play:hover { background: #ffe14d; }
+  #play:disabled { background: #6d6a60; cursor: wait; }
+  button:focus-visible { outline: 3px solid #00ffff; outline-offset: 3px; }
+  dl { display: grid; grid-template-columns: auto auto; justify-content: center; gap: 1px 20px; margin: 0; text-align: left; }
+  dt { color: #00ffff; } dd { margin: 0; }
+  #msg { min-height: 1.45em; margin: 8px 0 0; color: #ff9d5c; }
+  #full { display: none; position: fixed; right: 8px; top: 8px; padding: 4px 10px; background: #14142a;
+    border: 1px solid #44486a; }
+  .on.mouse #full { display: block; }   /* only while the mouse moves, so it never hides the score */
+  :fullscreen #full { display: none; }
+  /* on-screen buttons, only for phones and tablets */
+  .touch { display: none; }
+  @media (pointer: coarse) {
+    .on .touch { display: grid; position: fixed; gap: 6px; touch-action: none; user-select: none; -webkit-user-select: none; }
+    .touch button { min-width: 54px; min-height: 50px; padding: 0 6px; background: #1c1c3acc; border: 1px solid #5a5f8c;
+      font-size: 13px; touch-action: none; }
+    .touch button.down { background: #ffbe00; color: #140a00; }
+    #pad { left: 10px; bottom: 14px; grid-template-columns: repeat(3, 54px); }
+    #act { right: 10px; bottom: 14px; grid-template-columns: repeat(3, 58px); }
+  }
+  @media (pointer: coarse) and (orientation: landscape) {
+    #screen { width: min(100vw - 390px, 133.333vh); height: min(100vh, 75vw - 292px); }
+  }
+  @media (pointer: coarse) and (orientation: portrait) { .on#app { align-items: flex-start; padding-top: 52px; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="screen" width="320" height="200" aria-label="TOP GUN game screen"></canvas>
+
+  <div id="start">
+    <img src="play/title.png" alt="TOP GUN: Alien Invasion">
+    <div><button id="play">PLAY</button></div>
+    <dl>
+      <dt>Arrows / WASD</dt><dd>Fly</dd>
+      <dt>Space (hold)</dt><dd>Gun</dd>
+      <dt>Z / X</dt><dd>Laser / Bomb</dd>
+      <dt>1 2 3</dt><dd>Abilities</dd>
+      <dt>P / M / Esc</dt><dd>Pause / Sound / Menu</dd>
+      <dt>Enter</dt><dd>Select in the menu</dd>
+    </dl>
+    <p id="msg" role="status"></p>
+  </div>
+
+  <button id="full">Full screen</button>
+  <div class="touch" id="pad">
+    <i></i><button data-k="265">UP</button><i></i>
+    <button data-k="263">LEFT</button><button data-k="264">DOWN</button><button data-k="262">RIGHT</button>
+  </div>
+  <div class="touch" id="act">
+    <button data-k="49">1</button><button data-k="50">2</button><button data-k="51">3</button>
+    <button data-k="256">ESC</button><button data-k="80">PAUSE</button><button data-k="257">ENTER</button>
+    <button data-k="90">LASER</button><button data-k="88">BOMB</button><button data-k="32">FIRE</button>
+  </div>
+</div>
+
+<script src="play/emulators.js"></script>
+<script>
+"use strict";
+// ---------------------------------------------------------------- settings
+const GAME = "TOPGUN.COM";           // the page always loads this file, so a new build needs no other change
+const CONF = `[dosbox]
+machine=svga_s3
+[cpu]
+core=auto
+cputype=auto
+cycles=fixed 25000
+[mixer]
+rate=44100
+[speaker]
+pcspeaker=true
+[autoexec]
+@echo off
+mount c .
+c:
+${GAME}
+echo TOPGUN-ENDED
+`;
+const $ = id => document.getElementById(id);
+const app = $("app"), msg = $("msg"), playBtn = $("play"), canvas = $("screen");
+let ci = null, stopAudio = null, saveTimer = 0;
+
+// ---------------------------------------------------------------- small ZIP helpers (js-dos wants a zip)
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+  for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1;
+  return n >>> 0;
+});
+function crc32(d) { let c = ~0; for (const b of d) c = crcTable[(c ^ b) & 255] ^ (c >>> 8); return ~c >>> 0; }
+function makeZip(files) {            // files: [[name, Uint8Array], ...], stored without compression
+  const out = [], dir = []; let pos = 0, dirSize = 0;
+  for (const [name, data] of files) {
+    const n = new TextEncoder().encode(name), crc = crc32(data);
+    const common = v => { v.setUint16(0, 20, true); v.setUint16(6, 0, true); v.setUint16(8, 0x21, true);
+      v.setUint32(10, crc, true); v.setUint32(14, data.length, true); v.setUint32(18, data.length, true);
+      v.setUint16(22, n.length, true); };
+    const h = new Uint8Array(30 + n.length); let v = new DataView(h.buffer);
+    v.setUint32(0, 0x04034b50, true); common(new DataView(h.buffer, 4)); h.set(n, 30);
+    const c = new Uint8Array(46 + n.length); v = new DataView(c.buffer);
+    v.setUint32(0, 0x02014b50, true); v.setUint16(4, 20, true); common(new DataView(c.buffer, 6));
+    v.setUint32(42, pos, true); c.set(n, 46);
+    out.push(h, data); dir.push(c); pos += h.length + data.length; dirSize += c.length;
+  }
+  const e = new Uint8Array(22), v = new DataView(e.buffer);
+  v.setUint32(0, 0x06054b50, true); v.setUint16(8, files.length, true); v.setUint16(10, files.length, true);
+  v.setUint32(12, dirSize, true); v.setUint32(16, pos, true);
+  return joinBytes([...out, ...dir, e]);
+}
+function joinBytes(parts) {
+  const r = new Uint8Array(parts.reduce((s, p) => s + p.length, 0)); let o = 0;
+  for (const p of parts) { r.set(p, o); o += p.length; }
+  return r;
+}
+
+// ---------------------------------------------------------------- best score: the game writes TOPGUN.HI, kept in this browser
+function loadScore() {
+  try { const s = localStorage.getItem("topgun.changes"); return s ? Uint8Array.from(atob(s), c => c.charCodeAt(0)) : null; }
+  catch { return null; }
+}
+async function saveScore() {
+  if (!ci) return;
+  try {
+    const z = await ci.persist();
+    // js-dos only returns files that changed, so keep the old save when there is no new score
+    const names = z ? new TextDecoder("latin1").decode(z).toUpperCase() : "";
+    if (names.includes("TOPGUN.HI") && z.length < 200000) localStorage.setItem("topgun.changes", btoa(String.fromCharCode(...z)));
+  } catch {}
+}
+
+// ---------------------------------------------------------------- sound
+function makeAudio(ctx, ci) {
+  let queue = [], len = 0, ready = false;
+  ci.events().onSoundPush(s => { if (len < 8192) { queue.push(s); len += s.length; } });
+  const node = ctx.createScriptProcessor(1024, 0, 1);
+  node.onaudioprocess = ev => {
+    const out = ev.outputBuffer.getChannelData(0); let i = 0;
+    if (!ready && len < 2048) { out.fill(0); return; }
+    ready = true;
+    while (i < out.length && queue.length) {
+      const s = queue[0], n = Math.min(s.length, out.length - i);
+      out.set(s.subarray(0, n), i); i += n; len -= n;
+      if (n === s.length) queue.shift(); else queue[0] = s.subarray(n);
+    }
+    out.fill(0, i);
+  };
+  const gain = ctx.createGain(); gain.gain.value = 0.6;
+  node.connect(gain); gain.connect(ctx.destination);
+  return () => { node.disconnect(); ctx.close(); };
+}
+
+// ---------------------------------------------------------------- start / stop
+async function play() {
+  playBtn.disabled = true; msg.textContent = "Loading...";
+  // must be created inside the click, or the browser keeps the sound off
+  const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 44100 });
+  ctx.resume();
+  try {
+    const r = await fetch(GAME);
+    if (!r.ok) throw new Error(GAME + " was not found next to index.html");
+    const com = new Uint8Array(await r.arrayBuffer());
+    emulators.pathPrefix = "play/";
+    const layers = [makeZip([[".jsdos/dosbox.conf", new TextEncoder().encode(CONF)], [GAME, com]])];
+    const old = loadScore(); if (old) layers.push(old);
+    ci = await emulators.dosboxWorker(layers);
+    const g = canvas.getContext("2d"); let img = null;
+    const size = (w, h) => { canvas.width = w; canvas.height = h; img = g.createImageData(w, h); img.data.fill(255); };
+    size(ci.width() || 320, ci.height() || 200);
+    ci.events().onFrameSize(size);
+    let text = "";                   // DOS prints this line after the player chooses EXIT
+    ci.events().onStdout(t => { text = (text + t).slice(-200); if (text.includes("TOPGUN-ENDED")) stop(); });
+    ci.events().onFrame((rgb, rgba) => {
+      const src = rgb || rgba, step = rgb ? 3 : 4, d = img.data;
+      if (!src) return;
+      for (let i = 0, j = 0; i < d.length; i += 4, j += step) { d[i] = src[j]; d[i + 1] = src[j + 1]; d[i + 2] = src[j + 2]; }
+      g.putImageData(img, 0, 0);
+    });
+    ci.events().onExit(stop);
+    stopAudio = makeAudio(ctx, ci);
+    app.classList.add("on"); msg.textContent = ""; playBtn.blur();
+    saveTimer = setInterval(saveScore, 10000);
+  } catch (e) {
+    ctx.close(); ci = null;
+    msg.textContent = location.protocol === "file:"
+      ? "Open this page from a web address. It cannot run by double-clicking the file."
+      : "The game could not start: " + (e.message || e);
+  }
+  playBtn.disabled = false;
+}
+function stop() {                    // the player chose EXIT in the game menu
+  if (!ci) return;
+  const old = ci, end = () => old.exit().catch(() => {});
+  saveScore().then(end, end);
+  clearInterval(saveTimer); stopAudio(); ci = null; down.clear();
+  if (document.fullscreenElement) document.exitFullscreen();
+  app.classList.remove("on"); playBtn.focus();
+}
+playBtn.onclick = play;
+
+// ---------------------------------------------------------------- keyboard
+const KEYS = { ArrowRight: 262, ArrowLeft: 263, ArrowDown: 264, ArrowUp: 265, Escape: 256, Enter: 257, NumpadEnter: 257, Space: 32 };
+for (let i = 0; i < 26; i++) KEYS["Key" + String.fromCharCode(65 + i)] = 65 + i;
+for (let i = 0; i < 10; i++) KEYS["Digit" + i] = 48 + i;
+for (let i = 1; i <= 10; i++) KEYS["F" + i] = 289 + i;
+const down = new Set();
+function key(code, on) {
+  if (!ci || !code || on === down.has(code)) return;
+  on ? down.add(code) : down.delete(code);
+  ci.sendKeyEvent(code, on);
+}
+addEventListener("keydown", e => {
+  if (!ci || e.ctrlKey || e.metaKey || e.altKey || !KEYS[e.code]) return;
+  e.preventDefault(); key(KEYS[e.code], true);
+});
+addEventListener("keyup", e => key(KEYS[e.code], false));
+const releaseAll = () => [...down].forEach(c => key(c, false));
+addEventListener("blur", releaseAll);
+document.addEventListener("visibilitychange", () => {
+  if (!ci) return;
+  if (document.hidden) { releaseAll(); saveScore(); ci.pause(); } else ci.resume();
+});
+
+// ---------------------------------------------------------------- touch buttons and full screen
+document.querySelectorAll("[data-k]").forEach(b => {
+  const set = on => e => { e.preventDefault(); b.classList.toggle("down", on); key(+b.dataset.k, on); };
+  b.addEventListener("pointerdown", set(true));
+  for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(t, set(false));
+  b.addEventListener("contextmenu", e => e.preventDefault());
+});
+let mouseTimer = 0;
+app.addEventListener("pointermove", () => {
+  app.classList.add("mouse"); clearTimeout(mouseTimer);
+  mouseTimer = setTimeout(() => app.classList.remove("mouse"), 2000);
+});
+if (!document.fullscreenEnabled) $("full").remove();
+else $("full").onclick = async () => {
+  $("full").blur();
+  await app.requestFullscreen();
+  // lets Esc open the game menu (Chrome, Edge); hold Esc to leave full screen
+  try { await navigator.keyboard.lock(["Escape"]); } catch {}
+};
+</script>
+</body>
+</html>
