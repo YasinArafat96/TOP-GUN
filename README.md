@@ -3,7 +3,7 @@
 A 2D space shooter written completely in **8086 assembly language**. It runs in VGA mode 13h (320 x 200, 256 colours) and fits in one 39 KB `.COM` file, with all graphics, music and levels inside.
 
 **[Play it in your browser](https://yasinarafat96.github.io/TOP-GUN/)** (runs with [js-dos](https://js-dos.com), GPL-2.0)
-**[Alt Link](https://yasheese.itch.io/top-gun)**
+**[Itch.io Link](https://yasheese.itch.io/top-gun)**
 
 ![Gameplay](docs/gameplay.gif)
 
